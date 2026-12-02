@@ -1,0 +1,18 @@
+[project]
+name = "ragquest-backend"
+version = "0.1.0"
+description = "MWI Company Knowledge Assistant backend — ingestion, access control, retrieval, and generation"
+requires-python = ">=3.10,<3.15"
+dependencies = [
+    "chromadb>=1.5.9",
+    "langchain-core>=0.3.0",
+    "langchain-text-splitters>=0.3.0",
+    "pymupdf>=1.24.0",
+    "python-docx>=1.1.0",
+    "sentence-transformers>=3.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
