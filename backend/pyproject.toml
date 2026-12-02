@@ -5,11 +5,14 @@ description = "MWI Company Knowledge Assistant backend — ingestion, access con
 requires-python = ">=3.10,<3.15"
 dependencies = [
     "chromadb>=1.5.9",
+    "fastapi>=0.162.5",
     "langchain-core>=0.3.0",
     "langchain-text-splitters>=0.3.0",
     "pymupdf>=1.24.0",
     "python-docx>=1.1.0",
     "sentence-transformers>=3.0.0",
+    "torch>=2.0.0",
+    "transformers>=4.40.0",
 ]
 
 [dependency-groups]

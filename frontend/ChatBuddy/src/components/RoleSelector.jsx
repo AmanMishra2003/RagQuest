@@ -7,9 +7,10 @@ import {
   UserOutlineIcon,
 } from './Icons';
 
-export default function RoleSelector({ roles, selectedRole, onSelectRole }) {
+export default function RoleSelector({ roles, selectedRole, onSelectRole, disabled = false }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
+  const isOpen = open && !disabled;
 
   useEffect(() => {
     function handleOutsideClick(event) {
@@ -35,10 +36,14 @@ export default function RoleSelector({ roles, selectedRole, onSelectRole }) {
       <div className="role-dropdown-wrapper">
         <button
           type="button"
-          className={`role-trigger-glass ${open ? 'is-open' : ''}`}
-          onClick={() => setOpen((prev) => !prev)}
+          className={`role-trigger-glass ${isOpen ? 'is-open' : ''}`}
+          onClick={() => {
+            if (!disabled) setOpen((prev) => !prev);
+          }}
+          disabled={disabled}
+          title={disabled ? 'Finish or cancel the active request before switching roles' : undefined}
           aria-haspopup="listbox"
-          aria-expanded={open}
+          aria-expanded={isOpen}
         >
           <span className="role-trigger-icon">
             <UserOutlineIcon size={17} />
@@ -51,12 +56,12 @@ export default function RoleSelector({ roles, selectedRole, onSelectRole }) {
               {selectedRole.role} · {selectedRole.department}
             </span>
           </span>
-          <span className={`role-trigger-chevron ${open ? 'is-rotated' : ''}`}>
+          <span className={`role-trigger-chevron ${isOpen ? 'is-rotated' : ''}`}>
             <ChevronDownIcon size={16} />
           </span>
         </button>
 
-        {open && (
+        {isOpen && (
           <div className="role-menu-glass" role="listbox" aria-label="Select employee role">
             {roles.map((item) => {
               const isSelected = item.role === selectedRole.role;

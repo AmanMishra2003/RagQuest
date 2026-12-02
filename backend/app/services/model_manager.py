@@ -7,6 +7,7 @@ from threading import Lock
 from typing import Any
 
 from sentence_transformers import SentenceTransformer
+from transformers import AutoModelForSequenceClassification, AutoTokenizer, pipeline
 
 from app.config import settings
 
@@ -19,13 +20,16 @@ class ModelManager:
     def __init__(
         self,
         default_embedding_model: str = settings.embedding_model_name,
+        default_intent_model: str = settings.intent_model_name,
         device: str | None = None,
         local_files_only: bool = True,
     ) -> None:
         self.default_embedding_model = default_embedding_model
+        self.default_intent_model = default_intent_model
         self.device = device
         self.local_files_only = local_files_only
         self._embedding_models: dict[str, SentenceTransformer] = {}
+        self._zero_shot_pipelines: dict[str, Any] = {}
         self._lock = Lock()
 
     def get_embedding_model(
@@ -87,7 +91,49 @@ class ModelManager:
         token_ids = tokenizer.encode(text, add_special_tokens=True)
         return len(token_ids)
 
+    def get_zero_shot_classifier(
+        self,
+        model_name: str | None = None,
+        *,
+        local_files_only: bool | None = None,
+    ) -> Any:
+        """Return a cached Hugging Face zero-shot-classification pipeline."""
+        resolved_name = model_name or self.default_intent_model
+        offline = self.local_files_only if local_files_only is None else local_files_only
+
+        with self._lock:
+            if resolved_name in self._zero_shot_pipelines:
+                return self._zero_shot_pipelines[resolved_name]
+
+            logger.info("Loading zero-shot classifier: %s (local_files_only=%s)", resolved_name, offline)
+            try:
+                tokenizer = AutoTokenizer.from_pretrained(resolved_name, local_files_only=offline)
+                model = AutoModelForSequenceClassification.from_pretrained(
+                    resolved_name, local_files_only=offline
+                )
+            except Exception:
+                if not offline:
+                    raise
+                logger.warning(
+                    "Local cache miss for %s; retrying with local_files_only=False",
+                    resolved_name,
+                )
+                tokenizer = AutoTokenizer.from_pretrained(resolved_name, local_files_only=False)
+                model = AutoModelForSequenceClassification.from_pretrained(
+                    resolved_name, local_files_only=False
+                )
+
+            clf = pipeline(
+                "zero-shot-classification",
+                model=model,
+                tokenizer=tokenizer,
+                device=self.device if self.device is not None else -1,
+            )
+            self._zero_shot_pipelines[resolved_name] = clf
+            return clf
+
     def clear_cache(self) -> None:
         """Release cached model instances from memory."""
         with self._lock:
             self._embedding_models.clear()
+            self._zero_shot_pipelines.clear()

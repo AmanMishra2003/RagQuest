@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './App.css';
 import ChatInput from './components/ChatInput';
 import { SourcesHeaderIcon, SparkleIcon } from './components/Icons';
@@ -57,6 +57,7 @@ export function App() {
   const [sourceError, setSourceError] = useState(null);
 
   const [recentByRole, setRecentByRole] = useState({});
+  const abortControllerRef = useRef(null);
   const [systemStatus, setSystemStatus] = useState({
     online: true,
     subtitle: 'Last updated: 2 min ago',
@@ -99,7 +100,7 @@ export function App() {
   // Enforce role-switch isolation: clear prior-role messages & sources,
   // while keeping the Sources panel visible (showing 0 sources until queried).
   function handleRoleChange(nextRole) {
-    if (nextRole.role === selectedRole.role) return;
+    if (isLoading || nextRole.role === selectedRole.role) return;
     setSelectedRole(nextRole);
     setMessages([]);
     setSources([]);
@@ -108,6 +109,14 @@ export function App() {
     setSourceError(null);
     setIsSourcesOpen(true);
     setActiveTab('chat');
+  }
+
+  function handleCancelRequest() {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsLoading(false);
   }
 
   async function submitQuestion(questionText, { replaceLastAssistant = false } = {}) {
@@ -136,10 +145,14 @@ export function App() {
     setIsLoading(true);
     setError(null);
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       const data = await sendChatMessage({
         role: selectedRole.role,
         question: trimmed,
+        signal: controller.signal,
       });
 
       const normalizedSources = normalizeSources(data.sources || []);
@@ -154,6 +167,7 @@ export function App() {
         answer: data.answer || 'No authorized answer returned.',
         citations,
         sources: normalizedSources,
+        classification: data.classification || null,
       };
 
       setMessages([...nextMessages, assistantMsg]);
@@ -171,12 +185,19 @@ export function App() {
         };
       });
     } catch (err) {
-      setError(
-        err.message === 'Failed to fetch'
-          ? 'Backend API is not reachable at http://localhost:8000 yet. Start FastAPI to query live data.'
-          : err.message,
-      );
+      if (err.name === 'AbortError') {
+        setError('Request cancelled.');
+      } else {
+        setError(
+          err.message === 'Failed to fetch'
+            ? 'Backend API is not reachable at http://localhost:8000 yet. Start FastAPI to query live data.'
+            : err.message,
+        );
+      }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setIsLoading(false);
     }
   }
@@ -269,6 +290,7 @@ export function App() {
                 roles={roles}
                 selectedRole={selectedRole}
                 onSelectRole={handleRoleChange}
+                disabled={isLoading}
               />
             </div>
           </header>
@@ -286,12 +308,15 @@ export function App() {
                   }}
                   onRegenerate={handleRegenerate}
                   canRegenerate={canRegenerate}
+                  onCancel={handleCancelRequest}
                 />
 
                 <ChatInput
                   value={inputValue}
                   onChange={setInputValue}
                   onSubmit={() => submitQuestion(inputValue)}
+                  onCancel={handleCancelRequest}
+                  isLoading={isLoading}
                   disabled={isLoading}
                   selectedRole={selectedRole}
                 />

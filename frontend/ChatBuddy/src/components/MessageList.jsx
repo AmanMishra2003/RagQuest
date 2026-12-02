@@ -10,6 +10,16 @@ import {
   UserFilledCircleIcon,
 } from './Icons';
 
+function getZoneTag(prob, thresholds = {}) {
+  const tLow = thresholds.t_low ?? 0.35;
+  const tMaybe = thresholds.t_maybe ?? 0.45;
+  const tHigh = thresholds.t_high ?? 0.7;
+  if (prob >= tHigh) return { label: 'HIGH', cls: 'is-high' };
+  if (prob >= tMaybe) return { label: 'MAYBE', cls: 'is-maybe' };
+  if (prob >= tLow) return { label: 'LOW', cls: 'is-low' };
+  return { label: 'NOISE', cls: 'is-noise' };
+}
+
 function getAnswerCopyText(msg) {
   if (msg.answer) return msg.answer;
   const parts = [];
@@ -28,6 +38,7 @@ export default function MessageList({
   onCitationClick,
   onRegenerate,
   canRegenerate,
+  onCancel,
 }) {
   const bottomRef = useRef(null);
   const [copiedId, setCopiedId] = useState(null);
@@ -98,7 +109,86 @@ export default function MessageList({
 
             <div className="assistant-block">
               <div className="assistant-card-glass">
-                {msg.answer ? (
+                {msg.classification ? (
+                  <div className="classification-panel-glass">
+                    <div className="classification-header">
+                      <span
+                        className={`classification-decision-badge ${
+                          msg.classification.allow_retrieval ? 'is-allow' : 'is-deny'
+                        }`}
+                      >
+                        {msg.classification.decision}
+                      </span>
+                      <span className="classification-meta">
+                        {msg.classification.name || msg.classification.emp_id} (
+                        {msg.classification.emp_id}) · Scopes:{' '}
+                        {msg.classification.active_scopes?.length
+                          ? msg.classification.active_scopes.join(', ')
+                          : 'none'}
+                      </span>
+                    </div>
+
+                    {msg.classification.reason && (
+                      <p className="classification-reason">{msg.classification.reason}</p>
+                    )}
+
+                    {msg.classification.thresholds && (
+                      <div className="classification-thresholds">
+                        <span>T_low: {msg.classification.thresholds.t_low}</span>
+                        <span>T_maybe: {msg.classification.thresholds.t_maybe}</span>
+                        <span>T_high: {msg.classification.thresholds.t_high}</span>
+                        {msg.classification.thresholds.margin !== undefined && (
+                          <span>Margin: {msg.classification.thresholds.margin}</span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="classification-prob-list">
+                      {(msg.classification.probabilities || []).map((row) => {
+                        const pct = Math.max(0, Math.min(100, row.probability * 100));
+                        const zone = getZoneTag(
+                          row.probability,
+                          msg.classification.thresholds,
+                        );
+                        const accessCls =
+                          row.tier === 'OFF_TOPIC'
+                            ? 'is-offtopic'
+                            : row.authorized
+                              ? 'is-allowed'
+                              : 'is-blocked';
+                        const accessText =
+                          row.tier === 'OFF_TOPIC'
+                            ? 'OFF-TOPIC'
+                            : row.authorized
+                              ? 'ALLOWED'
+                              : 'NO SCOPE';
+                        return (
+                          <div key={row.domain_id} className="classification-prob-row">
+                            <div className="classification-prob-label" title={row.label}>
+                              <span className="prob-domain-id">{row.domain_id}</span>
+                              <span className="prob-domain-desc">{row.label}</span>
+                            </div>
+                            <div className="classification-bar-track">
+                              <div
+                                className={`classification-bar-fill ${accessCls}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="classification-pct">
+                              {pct.toFixed(1)}%
+                            </span>
+                            <span className={`classification-tag ${zone.cls}`}>
+                              {zone.label}
+                            </span>
+                            <span className={`classification-tag ${accessCls}`}>
+                              {accessText}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : msg.answer ? (
                   <div className="assistant-answer-text">
                     {msg.answer.split('\n\n').map((para, pIdx) => (
                       <p key={pIdx}>{para}</p>
@@ -207,6 +297,15 @@ export default function MessageList({
             <span className="loading-label">
               Checking role permissions and retrieving authorized evidence...
             </span>
+            {onCancel && (
+              <button
+                type="button"
+                className="loading-cancel-btn"
+                onClick={onCancel}
+              >
+                Cancel
+              </button>
+            )}
           </div>
         </div>
       )}

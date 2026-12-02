@@ -60,13 +60,15 @@ def _extract_pdf_header_metadata(page1_text: str) -> dict[str, str]:
     # Top running header format: "MWI Pvt. Ltd. | HR-HBK-2026 (v2026.2) Internal - All Employees"
     if lines:
         top_match = re.match(
-            r"^MWI Pvt\. Ltd\.\s*\|\s*(\S+)\s*\(([^)]+)\)\s*(.+)$",
+            r"^MWI Pvt\. Ltd\.\s*\|\s*(\S+)\s*\((.+)\)\s*(.*)$",
             lines[0],
         )
         if top_match:
             meta["doc_id"] = top_match.group(1).strip()
             meta["version"] = top_match.group(2).strip()
-            meta["classification"] = top_match.group(3).strip()
+            classification = top_match.group(3).strip()
+            if classification:
+                meta["classification"] = classification
 
     label_map = {
         "document id": "doc_id",

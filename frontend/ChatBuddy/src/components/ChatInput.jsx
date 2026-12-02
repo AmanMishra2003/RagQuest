@@ -1,9 +1,11 @@
-import { InfoCircleIcon, PaperclipIcon, SendIcon } from './Icons';
+import { InfoCircleIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons';
 
 export default function ChatInput({
   value,
   onChange,
   onSubmit,
+  onCancel,
+  isLoading,
   disabled,
   selectedRole,
 }) {
@@ -47,14 +49,26 @@ export default function ChatInput({
           aria-label={`Ask MWI knowledge assistant as ${selectedRole.role}`}
         />
 
-        <button
-          type="submit"
-          className="send-btn"
-          disabled={disabled || !value.trim()}
-          aria-label="Send message"
-        >
-          <SendIcon size={15} />
-        </button>
+        {isLoading ? (
+          <button
+            type="button"
+            className="send-btn is-cancel"
+            onClick={onCancel}
+            title="Cancel question request"
+            aria-label="Cancel question request"
+          >
+            <StopIcon size={14} />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="send-btn"
+            disabled={disabled || !value.trim()}
+            aria-label="Send message"
+          >
+            <SendIcon size={15} />
+          </button>
+        )}
       </form>
 
       <div className="auth-footnote">

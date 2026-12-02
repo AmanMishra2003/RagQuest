@@ -17,11 +17,12 @@ export async function checkHealth() {
 }
 
 // Sends ONLY the selected role and question; the backend resolves employee ID & scopes.
-export async function sendChatMessage({ role, question }) {
+export async function sendChatMessage({ role, question, signal }) {
   const response = await fetch(`${API_BASE_URL}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ role, question }),
+    signal,
   });
 
   const payload = await response.json().catch(() => ({}));

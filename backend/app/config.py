@@ -37,6 +37,13 @@ class Settings:
     embedding_model_name: str = os.getenv(
         "EMBEDDING_MODEL_NAME", "sentence-transformers/all-MiniLM-L6-v2"
     )
+    intent_model_name: str = os.getenv(
+        "INTENT_MODEL_NAME", "MoritzLaurer/deberta-v3-xsmall-zeroshot-v1.1-all-33"
+    )
+    intent_t_low: float = float(os.getenv("INTENT_T_LOW", "0.35"))
+    intent_t_maybe: float = float(os.getenv("INTENT_T_MAYBE", "0.45"))
+    intent_t_high: float = float(os.getenv("INTENT_T_HIGH", "0.70"))
+    intent_margin: float = float(os.getenv("INTENT_MARGIN", "0.18"))
     chunk_size_chars: int = 750
     chunk_overlap_chars: int = 120
     email_whole_threshold_chars: int = 900
