@@ -1,122 +1,414 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useState } from 'react';
+import './App.css';
+import ChatInput from './components/ChatInput';
+import { SourcesHeaderIcon, SparkleIcon } from './components/Icons';
+import MessageList from './components/MessageList';
+import RoleSelector from './components/RoleSelector';
+import Sidebar from './components/Sidebar';
+import SourcesPanel from './components/SourcesPanel';
+import SourceViewer from './components/SourceViewer';
+import {
+  INITIAL_SHOWCASE_MESSAGES,
+  INITIAL_SHOWCASE_SOURCES,
+  ROLES,
+} from './data/roles';
+import {
+  checkHealth,
+  fetchRoles,
+  fetchSourceDetail,
+  sendChatMessage,
+} from './services/api';
 
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function normalizeSources(rawSources = []) {
+  return rawSources.map((src, idx) => ({
+    source_id: src.source_id || src.citation || `source-${idx}`,
+    type: src.type || 'document',
+    title: src.title || src.source_id || 'Authorized Source',
+    subtitle: src.subtitle || src.citation || '',
+    citation: src.citation || `[SOURCE: ${src.source_id || idx}]`,
+    snippet: src.snippet || src.preview || '',
+    actionLabel:
+      src.actionLabel ||
+      (src.type === 'slack'
+        ? 'View Message'
+        : src.type === 'document'
+          ? 'View Document'
+          : 'View Details'),
+    content: src.content || src.snippet || '',
+    isPreview: Boolean(src.isPreview),
+  }));
 }
 
-export default App
+export function App() {
+  const [roles, setRoles] = useState(ROLES);
+  const [selectedRole, setSelectedRole] = useState(ROLES[0]);
+  const [activeTab, setActiveTab] = useState('chat');
+
+  const [messages, setMessages] = useState(INITIAL_SHOWCASE_MESSAGES);
+  const [sources, setSources] = useState(INITIAL_SHOWCASE_SOURCES);
+  const [isSourcesOpen, setIsSourcesOpen] = useState(true);
+
+  const [inputValue, setInputValue] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const [activeSource, setActiveSource] = useState(null);
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const [sourceError, setSourceError] = useState(null);
+
+  const [recentByRole, setRecentByRole] = useState({});
+  const [systemStatus, setSystemStatus] = useState({
+    online: true,
+    subtitle: 'Last updated: 2 min ago',
+  });
+
+  useEffect(() => {
+    let active = true;
+
+    async function hydrateBackend() {
+      try {
+        await checkHealth();
+        if (active) {
+          setSystemStatus({ online: true, subtitle: 'Backend connected' });
+        }
+      } catch {
+        if (active) {
+          setSystemStatus({ online: false, subtitle: 'UI preview · API offline' });
+        }
+      }
+
+      try {
+        const backendRoles = await fetchRoles();
+        if (active && Array.isArray(backendRoles) && backendRoles.length > 0) {
+          setRoles(backendRoles);
+          setSelectedRole((prev) =>
+            backendRoles.find((r) => r.role === prev.role) || backendRoles[0],
+          );
+        }
+      } catch {
+        // Keep static Section 4 role list when backend is not yet running
+      }
+    }
+
+    hydrateBackend();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Enforce role-switch isolation: clear prior-role messages & sources,
+  // while keeping the Sources panel visible (showing 0 sources until queried).
+  function handleRoleChange(nextRole) {
+    if (nextRole.role === selectedRole.role) return;
+    setSelectedRole(nextRole);
+    setMessages([]);
+    setSources([]);
+    setError(null);
+    setActiveSource(null);
+    setSourceError(null);
+    setIsSourcesOpen(true);
+    setActiveTab('chat');
+  }
+
+  async function submitQuestion(questionText, { replaceLastAssistant = false } = {}) {
+    const trimmed = questionText.trim();
+    if (!trimmed || isLoading) return;
+
+    const lastMsgIsAssistant = messages[messages.length - 1]?.sender === 'assistant';
+    const baseMessages =
+      replaceLastAssistant && lastMsgIsAssistant
+        ? messages.slice(0, -1)
+        : messages;
+
+    const nextMessages = replaceLastAssistant
+      ? baseMessages
+      : [
+          ...baseMessages,
+          {
+            id: `user-${Date.now()}`,
+            sender: 'user',
+            text: trimmed,
+          },
+        ];
+
+    setMessages(nextMessages);
+    if (!replaceLastAssistant) setInputValue('');
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const data = await sendChatMessage({
+        role: selectedRole.role,
+        question: trimmed,
+      });
+
+      const normalizedSources = normalizeSources(data.sources || []);
+      const citations = normalizedSources.map((s) => ({
+        citation: s.citation,
+        source_id: s.source_id,
+      }));
+
+      const assistantMsg = {
+        id: `assistant-${Date.now()}`,
+        sender: 'assistant',
+        answer: data.answer || 'No authorized answer returned.',
+        citations,
+        sources: normalizedSources,
+      };
+
+      setMessages([...nextMessages, assistantMsg]);
+      setSources(normalizedSources);
+      setIsSourcesOpen((prev) => prev || normalizedSources.length > 0);
+
+      setRecentByRole((prev) => {
+        const list = prev[selectedRole.role] || [];
+        return {
+          ...prev,
+          [selectedRole.role]: [
+            { id: assistantMsg.id, question: trimmed, time: new Date().toLocaleTimeString() },
+            ...list.slice(0, 9),
+          ],
+        };
+      });
+    } catch (err) {
+      setError(
+        err.message === 'Failed to fetch'
+          ? 'Backend API is not reachable at http://localhost:8000 yet. Start FastAPI to query live data.'
+          : err.message,
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  function handleRegenerate() {
+    const lastUser = [...messages].reverse().find((m) => m.sender === 'user');
+    if (lastUser) {
+      submitQuestion(lastUser.text, { replaceLastAssistant: true });
+    }
+  }
+
+  async function handleOpenSource(sourceOrCitation) {
+    const matched =
+      sources.find(
+        (s) =>
+          s.source_id === sourceOrCitation.source_id ||
+          s.citation === sourceOrCitation.citation,
+      ) || sourceOrCitation;
+
+    setActiveSource(matched);
+    setSourceError(null);
+
+    if (matched.isPreview) {
+      return;
+    }
+
+    setSourceLoading(true);
+    try {
+      const detail = await fetchSourceDetail({
+        sourceId: matched.source_id,
+        role: selectedRole.role,
+      });
+      setActiveSource((prev) => ({
+        ...prev,
+        ...detail,
+        content: detail.content || detail.text || prev?.content,
+      }));
+    } catch (err) {
+      setSourceError(err.message);
+    } finally {
+      setSourceLoading(false);
+    }
+  }
+
+  const lastUserMessage = [...messages].reverse().find((m) => m.sender === 'user');
+  const canRegenerate =
+    Boolean(lastUserMessage) && !messages.every((m) => m.isPreview);
+
+  return (
+    <div className="app-viewport">
+      {/* Ambient background mesh so frosted glass surfaces genuinely refract color */}
+      <div className="ambient-mesh" aria-hidden="true">
+        <div className="ambient-orb orb-one" />
+        <div className="ambient-orb orb-two" />
+        <div className="ambient-orb orb-three" />
+      </div>
+
+      <div className="app-shell-glass">
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          systemStatus={systemStatus}
+        />
+
+        <div className="main-panel">
+          <header className="top-header-glass">
+            <div className="header-brand">
+              <span className="header-sparkle-wrap">
+                <SparkleIcon size={24} />
+              </span>
+              <div>
+                <h1 className="header-title">ChatBuddy</h1>
+                <p className="header-subtitle">Company Knowledge Assistant</p>
+              </div>
+            </div>
+
+            <div className="header-right-controls">
+              {activeTab === 'chat' && !isSourcesOpen && (
+                <button
+                  type="button"
+                  className="reopen-sources-pill"
+                  onClick={() => setIsSourcesOpen(true)}
+                >
+                  <SourcesHeaderIcon size={15} />
+                  <span>Sources ({sources.length})</span>
+                </button>
+              )}
+
+              <RoleSelector
+                roles={roles}
+                selectedRole={selectedRole}
+                onSelectRole={handleRoleChange}
+              />
+            </div>
+          </header>
+
+          {activeTab === 'chat' && (
+            <div className="workspace-grid">
+              <section className="chat-column" aria-label="Chat Conversation">
+                <MessageList
+                  messages={messages}
+                  isLoading={isLoading}
+                  error={error}
+                  onCitationClick={(cit) => {
+                    setIsSourcesOpen(true);
+                    handleOpenSource(cit);
+                  }}
+                  onRegenerate={handleRegenerate}
+                  canRegenerate={canRegenerate}
+                />
+
+                <ChatInput
+                  value={inputValue}
+                  onChange={setInputValue}
+                  onSubmit={() => submitQuestion(inputValue)}
+                  disabled={isLoading}
+                  selectedRole={selectedRole}
+                />
+              </section>
+
+              <SourcesPanel
+                sources={sources}
+                isOpen={isSourcesOpen}
+                onClose={() => setIsSourcesOpen(false)}
+                onOpenSource={handleOpenSource}
+                activeSourceId={activeSource?.source_id}
+                selectedRole={selectedRole}
+                isBackendOnline={systemStatus.online}
+                onRestorePreview={() => {
+                  setSelectedRole(ROLES[0]);
+                  setMessages(INITIAL_SHOWCASE_MESSAGES);
+                  setSources(INITIAL_SHOWCASE_SOURCES);
+                  setError(null);
+                  setIsSourcesOpen(true);
+                }}
+              />
+            </div>
+          )}
+
+          {activeTab === 'browse' && (
+            <section className="secondary-view">
+              <div className="secondary-card-glass">
+                <h2>Indexed MWI Knowledge Sources</h2>
+                <p>
+                  All retrieval runs on the backend and enforces{' '}
+                  <strong>{selectedRole.role}</strong> ({selectedRole.employeeId})
+                  permissions per source before generating answers.
+                </p>
+                <div className="knowledge-grid">
+                  <div className="knowledge-tile-glass">
+                    <h3>Company Documents</h3>
+                    <p>16 PDFs, 4 DOCX, 3 Markdown, and 2 TXT policy &amp; spec files.</p>
+                  </div>
+                  <div className="knowledge-tile-glass">
+                    <h3>Enterprise SQLite</h3>
+                    <p>11 structured tables queried via authorized read-only templates.</p>
+                  </div>
+                  <div className="knowledge-tile-glass">
+                    <h3>Operational Logs</h3>
+                    <p>6 log files searched deterministically with line-level citations.</p>
+                  </div>
+                  <div className="knowledge-tile-glass">
+                    <h3>Emails &amp; Slack</h3>
+                    <p>~200 emails and ~650 Slack messages across 7 channels.</p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {activeTab === 'recent' && (
+            <section className="secondary-view">
+              <div className="secondary-card-glass">
+                <h2>Recent Chats — {selectedRole.name}</h2>
+                <p>
+                  Session queries are isolated per role in frontend memory so
+                  switching roles never leaks prior evidence.
+                </p>
+                {(recentByRole[selectedRole.role] || []).length === 0 ? (
+                  <div className="sources-empty-glass">
+                    No live queries asked as {selectedRole.role} in this session yet.
+                  </div>
+                ) : (
+                  <ul className="recent-list">
+                    {recentByRole[selectedRole.role].map((item) => (
+                      <li key={item.id} className="recent-item-glass">
+                        <span>{item.question}</span>
+                        <span className="recent-time">{item.time}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          )}
+
+          {activeTab === 'about' && (
+            <section className="secondary-view">
+              <div className="secondary-card-glass">
+                <h2>About MWI Knowledge Assistant</h2>
+                <p>
+                  Built for RAG-Quest 2026. The frontend acts as an untrusted
+                  interface that sends only the selected job role and question to
+                  the backend.
+                </p>
+                <ul className="about-list">
+                  <li>Three-tier enforcement: BASELINE, SCOPE-GATED, and VP-TIER.</li>
+                  <li>Active permissions evaluated against fixed date 2026-11-25.</li>
+                  <li>
+                    Unauthorized documents, SQLite tables, and log files are skipped
+                    prior to LLM context construction.
+                  </li>
+                  <li>Every returned citation is verified against current-request evidence.</li>
+                </ul>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+
+      <SourceViewer
+        source={activeSource}
+        isLoading={sourceLoading}
+        error={sourceError}
+        onClose={() => {
+          setActiveSource(null);
+          setSourceError(null);
+        }}
+        selectedRole={selectedRole}
+      />
+    </div>
+  );
+}
+
+export default App;
