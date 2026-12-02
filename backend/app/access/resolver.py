@@ -27,6 +27,11 @@ class EmployeeAccessContext:
     is_vp: bool
     evaluation_date: str
 
+    @property
+    def is_authorized_vp(self) -> bool:
+        """Return True only for verified Level-1 VP employee identities."""
+        return self.is_vp and self.emp_id in VP_EMPLOYEE_IDS
+
 
 def _normalize_eval_cutoff(evaluation_date: str) -> str:
     """Convert YYYY-MM-DD evaluation_date into an inclusive UTC end-of-day cutoff."""

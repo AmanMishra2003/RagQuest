@@ -63,7 +63,8 @@ def test_documents_chunking_covers_all_30_files_and_citations() -> None:
     for doc in doc_chunks:
         validate_chroma_metadata(doc.metadata)
         assert doc.metadata["source_type"] == "document"
-        assert doc.metadata["access_tier"] == settings.unassigned_access_tier
+        assert doc.metadata["access_tier"] in settings.valid_access_tiers
+        assert doc.metadata["access_tier"] != settings.unassigned_access_tier
         citation = str(doc.metadata["citation_tag"])
         if doc.metadata["file_format"] == "pdf":
             assert re.match(r"^\[DOC: .+\.pdf#p\d+\]$", citation), citation
@@ -88,7 +89,8 @@ def test_emails_chunking_covers_all_200_emails_and_attachments() -> None:
     for doc in email_chunks:
         validate_chroma_metadata(doc.metadata)
         assert doc.metadata["source_type"] == "email"
-        assert doc.metadata["access_tier"] == settings.unassigned_access_tier
+        assert doc.metadata["access_tier"] in settings.valid_access_tiers
+        assert doc.metadata["access_tier"] != settings.unassigned_access_tier
         assert doc.metadata["citation_tag"] == f"[EMAIL: {doc.metadata['email_id']}]"
 
 
@@ -102,7 +104,8 @@ def test_slack_chunking_covers_all_650_messages_without_mixing_threads() -> None
     for doc in slack_chunks:
         validate_chroma_metadata(doc.metadata)
         assert doc.metadata["source_type"] == "slack"
-        assert doc.metadata["access_tier"] == settings.unassigned_access_tier
+        assert doc.metadata["access_tier"] in settings.valid_access_tiers
+        assert doc.metadata["access_tier"] != settings.unassigned_access_tier
         assert re.match(r"^\[SLACK: SL-\d+\]$", str(doc.metadata["citation_tag"]))
 
         ids = [i for i in str(doc.metadata["message_ids"]).split(",") if i]

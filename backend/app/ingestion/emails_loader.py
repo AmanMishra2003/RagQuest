@@ -9,6 +9,12 @@ from typing import Any
 from langchain_core.documents import Document
 
 from app.config import settings
+from app.ingestion.policy_registry import (
+    get_email_policy,
+    load_employee_email_map,
+    policy_to_metadata_kwargs,
+    resolve_email_participant_emp_ids,
+)
 from app.ingestion.schema import build_chunk_metadata, split_text_with_prefix
 
 
@@ -35,9 +41,15 @@ def chunk_email_record(
     whole_threshold_chars: int = settings.email_whole_threshold_chars,
     chunk_size: int = settings.chunk_size_chars,
     chunk_overlap: int = settings.chunk_overlap_chars,
+    email_to_emp_id: dict[str, str] | None = None,
 ) -> list[Document]:
     """Keep short emails whole and split oversized emails while preserving email_id."""
     email_id = str(record["email_id"])
+    thread_id = str(record.get("thread_id", ""))
+    policy = get_email_policy(thread_id)
+    resolved_map = email_to_emp_id if email_to_emp_id is not None else load_employee_email_map()
+    participant_emp_ids = resolve_email_participant_emp_ids(record, resolved_map)
+
     header = _format_email_header(record)
     body = str(record.get("body", "")).strip()
     recipients = record.get("recipients") or []
@@ -63,9 +75,11 @@ def chunk_email_record(
             chunk_index=idx,
             title=str(record.get("subject", email_id)),
             citation_tag=f"[EMAIL: {email_id}]",
+            participant_emp_ids=participant_emp_ids,
+            **policy_to_metadata_kwargs(policy),
             extra={
                 "email_id": email_id,
-                "thread_id": str(record.get("thread_id", "")),
+                "thread_id": thread_id,
                 "timestamp_utc": str(record.get("timestamp_utc", "")),
                 "sender": str(record.get("sender", "")),
                 "recipients_csv": ", ".join(recipients),
@@ -85,9 +99,15 @@ def chunk_email_attachment(
     *,
     chunk_size: int = settings.chunk_size_chars,
     chunk_overlap: int = settings.chunk_overlap_chars,
+    email_to_emp_id: dict[str, str] | None = None,
 ) -> list[Document]:
     """Chunk a text email attachment while preserving parent email_id provenance."""
     email_id = str(parent_email["email_id"])
+    thread_id = str(parent_email.get("thread_id", ""))
+    policy = get_email_policy(thread_id)
+    resolved_map = email_to_emp_id if email_to_emp_id is not None else load_employee_email_map()
+    participant_emp_ids = resolve_email_participant_emp_ids(parent_email, resolved_map)
+
     text = attachment_path.read_text(encoding="utf-8", errors="replace").strip()
     if not text:
         return []
@@ -111,10 +131,12 @@ def chunk_email_attachment(
             chunk_index=idx,
             title=f"{attachment_path.name} ({email_id})",
             citation_tag=f"[EMAIL: {email_id}]",
+            participant_emp_ids=participant_emp_ids,
+            **policy_to_metadata_kwargs(policy),
             extra={
                 "email_id": email_id,
                 "parent_email_id": email_id,
-                "thread_id": str(parent_email.get("thread_id", "")),
+                "thread_id": thread_id,
                 "timestamp_utc": str(parent_email.get("timestamp_utc", "")),
                 "sender": str(parent_email.get("sender", "")),
                 "recipients_csv": ", ".join(parent_email.get("recipients") or []),
@@ -143,6 +165,7 @@ def load_and_chunk_emails(
         raise FileNotFoundError(f"Emails JSON not found: {json_path}")
 
     records = json.loads(json_path.read_text(encoding="utf-8"))
+    email_to_emp_id = load_employee_email_map()
     all_chunks: list[Document] = []
 
     for record in records:
@@ -152,6 +175,7 @@ def load_and_chunk_emails(
                 whole_threshold_chars=whole_threshold_chars,
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
+                email_to_emp_id=email_to_emp_id,
             )
         )
         for att_name in record.get("attachments") or []:
@@ -166,6 +190,7 @@ def load_and_chunk_emails(
                     record,
                     chunk_size=chunk_size,
                     chunk_overlap=chunk_overlap,
+                    email_to_emp_id=email_to_emp_id,
                 )
             )
     return all_chunks

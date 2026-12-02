@@ -9,7 +9,21 @@ from typing import Any
 from langchain_core.documents import Document
 
 from app.config import settings
+from app.ingestion.policy_registry import get_slack_channel_policy, policy_to_metadata_kwargs
 from app.ingestion.schema import build_chunk_metadata, split_text_with_prefix
+
+
+def _resolve_channel_member_emp_ids(
+    channel_meta: dict[str, Any],
+    users_by_id: dict[str, dict[str, Any]],
+) -> str:
+    """Resolve channel member_user_ids into sorted comma-separated emp_ids."""
+    emp_ids: set[str] = set()
+    for user_id in channel_meta.get("member_user_ids") or []:
+        user = users_by_id.get(str(user_id))
+        if user and user.get("emp_id"):
+            emp_ids.add(str(user["emp_id"]).strip())
+    return ",".join(sorted(emp_ids))
 
 
 def group_slack_threads(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -47,6 +61,7 @@ def _build_slack_window_document(
     lines: list[str],
     *,
     channel_meta: dict[str, Any],
+    users_by_id: dict[str, dict[str, Any]],
     window_index: int,
 ) -> Document:
     """Create a Document chunk from a window of Slack messages inside a single thread."""
@@ -56,6 +71,8 @@ def _build_slack_window_document(
     primary_msg_id = str(window_msgs[0]["message_id"])
     message_ids = [str(m["message_id"]) for m in window_msgs]
     emp_ids = sorted({str(m["emp_id"]) for m in window_msgs if m.get("emp_id")})
+    member_emp_ids = _resolve_channel_member_emp_ids(channel_meta, users_by_id)
+    policy = get_slack_channel_policy(channel_id, member_emp_ids=member_emp_ids)
 
     header = f"[SLACK: {channel_name} | Thread: {thread_ts}]"
     content = f"{header}\n" + "\n".join(lines)
@@ -67,6 +84,8 @@ def _build_slack_window_document(
         chunk_index=window_index,
         title=f"Slack {channel_name} ({primary_msg_id})",
         citation_tag=f"[SLACK: {primary_msg_id}]",
+        participant_emp_ids=",".join(emp_ids),
+        **policy_to_metadata_kwargs(policy),
         extra={
             "channel_id": channel_id,
             "channel_name": channel_name,
@@ -74,7 +93,6 @@ def _build_slack_window_document(
             "thread_ts": thread_ts,
             "primary_message_id": primary_msg_id,
             "message_ids": ",".join(message_ids),
-            "participant_emp_ids": ",".join(emp_ids),
             "timestamp_start": str(window_msgs[0].get("timestamp_utc", "")),
             "timestamp_end": str(window_msgs[-1].get("timestamp_utc", "")),
             "message_count": len(window_msgs),
@@ -111,22 +129,26 @@ def chunk_slack_thread(
             chunk_overlap=settings.chunk_overlap_chars,
         )
         docs: list[Document] = []
+        channel_id = str(channel_meta["channel_id"])
+        member_emp_ids = _resolve_channel_member_emp_ids(channel_meta, users_by_id)
+        policy = get_slack_channel_policy(channel_id, member_emp_ids=member_emp_ids)
         for idx, text in enumerate(parts):
             msg_id = str(single_msg["message_id"])
             metadata = build_chunk_metadata(
                 source_type="slack",
-                source_id=f"{channel_meta['channel_id']}::{thread_ts}",
+                source_id=f"{channel_id}::{thread_ts}",
                 chunk_index=idx,
                 title=f"Slack {channel_name} ({msg_id})",
                 citation_tag=f"[SLACK: {msg_id}]",
+                participant_emp_ids=str(single_msg.get("emp_id", "")),
+                **policy_to_metadata_kwargs(policy),
                 extra={
-                    "channel_id": str(channel_meta["channel_id"]),
+                    "channel_id": channel_id,
                     "channel_name": channel_name,
                     "is_private": bool(channel_meta.get("is_private", False)),
                     "thread_ts": thread_ts,
                     "primary_message_id": msg_id,
                     "message_ids": msg_id,
-                    "participant_emp_ids": str(single_msg.get("emp_id", "")),
                     "timestamp_start": str(single_msg.get("timestamp_utc", "")),
                     "timestamp_end": str(single_msg.get("timestamp_utc", "")),
                     "message_count": 1,
@@ -148,6 +170,7 @@ def chunk_slack_thread(
                     window_msgs,
                     window_lines,
                     channel_meta=channel_meta,
+                    users_by_id=users_by_id,
                     window_index=len(chunks),
                 )
             )
@@ -173,6 +196,7 @@ def chunk_slack_thread(
                 window_msgs,
                 window_lines,
                 channel_meta=channel_meta,
+                users_by_id=users_by_id,
                 window_index=len(chunks),
             )
         )

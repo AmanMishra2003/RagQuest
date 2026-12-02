@@ -44,14 +44,17 @@ class IntentDomainSpec:
     labels: tuple[str, ...]
     tier: Literal["BASELINE", "SCOPE-GATED", "VP-TIER", "OFF_TOPIC"]
     required_scopes: frozenset[str] = frozenset()
+    vp_read_allowed: bool = True
 
     def is_authorized(self, context: EmployeeAccessContext) -> bool:
-        """Return True when the resolved employee satisfies this domain's access rule."""
+        """Return True when the resolved employee satisfies this domain's read access rule."""
         if self.tier == "BASELINE":
             return True
         if self.tier == "VP-TIER":
-            return context.is_vp
+            return context.is_authorized_vp
         if self.tier == "SCOPE-GATED":
+            if self.vp_read_allowed and context.is_authorized_vp:
+                return True
             return bool(self.required_scopes & context.allowed_scopes)
         return False
 

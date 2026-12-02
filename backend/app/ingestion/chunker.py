@@ -130,6 +130,7 @@ def summarize_chunks(
         doc.metadata.get("file_format") or doc.metadata.get("source_type", "unknown")
         for doc in documents
     )
+    by_tier = Counter(doc.metadata.get("access_tier", "unknown") for doc in documents)
     char_lengths = [len(doc.page_content) for doc in documents]
     total = len(documents)
 
@@ -137,6 +138,7 @@ def summarize_chunks(
         "total_chunks": total,
         "by_source_type": dict(by_source),
         "by_format": dict(by_format),
+        "by_access_tier": dict(by_tier),
         "min_chars": min(char_lengths) if total else 0,
         "max_chars": max(char_lengths) if total else 0,
         "avg_chars": round(sum(char_lengths) / total, 2) if total else 0.0,

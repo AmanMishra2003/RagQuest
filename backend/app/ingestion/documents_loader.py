@@ -15,6 +15,7 @@ from docx.text.paragraph import Paragraph
 from langchain_core.documents import Document
 
 from app.config import settings
+from app.ingestion.policy_registry import get_document_policy, policy_to_metadata_kwargs
 from app.ingestion.schema import (
     build_chunk_metadata,
     slugify_section,
@@ -139,6 +140,7 @@ def chunk_pdf_file(
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
             )
+            policy = get_document_policy(path.name)
             for chunk_text in texts:
                 metadata = build_chunk_metadata(
                     source_type="document",
@@ -146,6 +148,7 @@ def chunk_pdf_file(
                     chunk_index=chunk_counter,
                     title=title,
                     citation_tag=f"[DOC: {path.name}#p{page_num}]",
+                    **policy_to_metadata_kwargs(policy),
                     extra={
                         "file_format": "pdf",
                         "page_number": page_num,
@@ -240,6 +243,7 @@ def _emit_section_chunks(
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
         )
+        policy = get_document_policy(filename)
         for chunk_text in texts:
             metadata = build_chunk_metadata(
                 source_type="document",
@@ -247,6 +251,7 @@ def _emit_section_chunks(
                 chunk_index=chunk_counter,
                 title=title,
                 citation_tag=f"[DOC: {filename}#{sec_slug}]",
+                **policy_to_metadata_kwargs(policy),
                 extra={
                     "file_format": file_format,
                     "section_title": section_title,

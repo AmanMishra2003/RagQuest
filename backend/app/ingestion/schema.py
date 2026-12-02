@@ -37,7 +37,14 @@ def build_chunk_metadata(
     citation_tag: str,
     access_tier: str = settings.unassigned_access_tier,
     required_scope: str = "",
+    scope_match_mode: str = "",
     allowed_emp_ids: str = "",
+    member_emp_ids: str = "",
+    participant_emp_ids: str = "",
+    is_restricted: bool = False,
+    vp_read_allowed: bool = True,
+    contains_secrets: bool = False,
+    sensitivity: str = "",
     extra: dict[str, Any] | None = None,
 ) -> dict[str, str | int | float | bool]:
     """Construct validated, primitive-only metadata for a LangChain Document chunk."""
@@ -54,7 +61,14 @@ def build_chunk_metadata(
         "citation_tag": citation_tag,
         "access_tier": access_tier,
         "required_scope": required_scope,
+        "scope_match_mode": scope_match_mode,
         "allowed_emp_ids": allowed_emp_ids,
+        "member_emp_ids": member_emp_ids,
+        "participant_emp_ids": participant_emp_ids,
+        "is_restricted": is_restricted,
+        "vp_read_allowed": vp_read_allowed,
+        "contains_secrets": contains_secrets,
+        "sensitivity": sensitivity,
     }
     if extra:
         for key, value in extra.items():

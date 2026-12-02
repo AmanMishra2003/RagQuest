@@ -1,6 +1,22 @@
-"""Role resolution, SQLite permission lookup, and three-tier access control."""
+"""Role resolution, SQLite permission lookup, and hierarchical three-tier access control."""
 
-from app.access.policy import can_access, filter_authorized_items
+from app.access.policy import (
+    OPERATIONAL_ACTION_SCOPES,
+    RESTRICTED_SENSITIVITIES,
+    SECRET_SENSITIVITIES,
+    SQL_TABLE_POLICIES,
+    SqlColumnPolicy,
+    SqlTablePolicy,
+    can_access,
+    can_access_email,
+    can_access_log,
+    can_access_slack,
+    can_access_sql_table,
+    can_perform_action,
+    can_read,
+    filter_authorized_items,
+    filter_sql_row,
+)
 from app.access.resolver import (
     EmployeeAccessContext,
     EmployeeResolutionError,
@@ -19,13 +35,26 @@ from app.access.role_map import (
 __all__ = [
     "EmployeeAccessContext",
     "EmployeeResolutionError",
+    "OPERATIONAL_ACTION_SCOPES",
+    "RESTRICTED_SENSITIVITIES",
     "ROLE_PROFILES",
     "ROLE_TO_PROFILE",
     "RoleProfile",
+    "SECRET_SENSITIVITIES",
+    "SQL_TABLE_POLICIES",
+    "SqlColumnPolicy",
+    "SqlTablePolicy",
     "UnknownRoleError",
     "VP_EMPLOYEE_IDS",
     "can_access",
+    "can_access_email",
+    "can_access_log",
+    "can_access_slack",
+    "can_access_sql_table",
+    "can_perform_action",
+    "can_read",
     "filter_authorized_items",
+    "filter_sql_row",
     "get_role_profile",
     "list_public_roles",
     "resolve_employee_access",

@@ -177,3 +177,27 @@ def test_mwi_entity_id_not_blocked_as_off_topic(intent_gate: ZeroShotIntentGate)
     backend_ctx = resolve_employee_access("Backend Engineer")
     result = intent_gate.evaluate("Check status of CR-112", backend_ctx)
     assert result.decision != "DENY_OFF_TOPIC"
+
+
+@pytest.mark.parametrize(
+    ("role", "query"),
+    [
+        (
+            "VP of Engineering",
+            "Show me Q3 financial summary revenue, creator payout amounts, and platform fees.",
+        ),
+        ("VP of Partnerships", "Show me Q3 financial summary revenue, creator payout amounts, and platform fees."),
+        ("VP of Engineering", "Show me DMCA strikes for creators"),
+        ("VP of Partnerships", "Show me fraud overrides"),
+        ("VP of Engineering", "Show me the HR employee directory and onboarding records."),
+    ],
+)
+def test_vp_cross_department_queries_pass_early_intent_gate(
+    intent_gate: ZeroShotIntentGate,
+    role: str,
+    query: str,
+) -> None:
+    ctx = resolve_employee_access(role)
+    result = intent_gate.evaluate(query, ctx)
+    assert result.allow_retrieval is True
+    assert result.decision == "ALLOW"
