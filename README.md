@@ -5,6 +5,16 @@ ChatBuddy lets employees query company PDFs/documents, a read-only 11-table SQLi
 
 ---
 
+## Screenshots
+
+### Multi-Source Financial & Policy Investigation (SQLite + Policy PDF + Emails)
+![ChatBuddy Q1 Payout Exception Investigation](docs/screenshots/q1-payout-investigation.png)
+
+### Cloud Security Incident & ACL Audit Investigation (Audit Logs + Security PDF + Emails)
+![ChatBuddy Q2 Cloud Bucket Exposure Investigation](docs/screenshots/q2-bucket-exposure.png)
+
+---
+
 ## Architecture Overview
 
 ```mermaid
