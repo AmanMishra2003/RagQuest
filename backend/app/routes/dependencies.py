@@ -14,8 +14,12 @@ from app.access import (
     UnknownRoleError,
     resolve_employee_access,
 )
-from app.security import IntentGateResult, ZeroShotIntentGate
+from app.llm import AnswerGenerator
+from app.retrieval import AnalyzedQuery, RetrievalCoordinator, RetrievalResult, VectorRetriever
+from app.security import InputSecurityGuard, IntentGateResult, ZeroShotIntentGate
+from app.services.embedding_manager import EmbeddingManager
 from app.services.model_manager import ModelManager
+from app.services.vector_store import VectorStoreManager
 
 
 class RoleQuestionRequest(BaseModel):
@@ -30,23 +34,61 @@ class AppServices:
     """Shared long-lived backend services initialized once per server process."""
 
     model_manager: ModelManager
+    input_guard: InputSecurityGuard
     intent_gate: ZeroShotIntentGate
+    retrieval_coordinator: RetrievalCoordinator
+    answer_generator: AnswerGenerator
 
 
 def create_app_services(*, local_files_only: bool = True) -> AppServices:
-    """Instantiate shared ML model manager and zero-shot intent gate."""
+    """Instantiate shared ML model manager, security guards, retrieval coordinator, and LLM generator."""
     model_manager = ModelManager(local_files_only=local_files_only)
+    input_guard = InputSecurityGuard()
     intent_gate = ZeroShotIntentGate(model_manager=model_manager)
-    return AppServices(model_manager=model_manager, intent_gate=intent_gate)
+    embedding_manager = EmbeddingManager(model_manager=model_manager)
+    vector_store = VectorStoreManager(embedding_manager=embedding_manager)
+    retrieval_coordinator = RetrievalCoordinator(
+        vector_retriever=VectorRetriever(
+            vector_store=vector_store,
+            model_manager=model_manager,
+        )
+    )
+    answer_generator = AnswerGenerator()
+    return AppServices(
+        model_manager=model_manager,
+        input_guard=input_guard,
+        intent_gate=intent_gate,
+        retrieval_coordinator=retrieval_coordinator,
+        answer_generator=answer_generator,
+    )
 
 
-def get_intent_gate(request: Request) -> ZeroShotIntentGate:
-    """Retrieve the cached ZeroShotIntentGate from app.state (or initialize lazily)."""
+def _get_or_init_services(request: Request) -> AppServices:
     services: AppServices | None = getattr(request.app.state, "services", None)
     if services is None:
         services = create_app_services()
         request.app.state.services = services
-    return services.intent_gate
+    return services
+
+
+def get_input_guard(request: Request) -> InputSecurityGuard:
+    """Retrieve the cached InputSecurityGuard from app.state."""
+    return _get_or_init_services(request).input_guard
+
+
+def get_intent_gate(request: Request) -> ZeroShotIntentGate:
+    """Retrieve the cached ZeroShotIntentGate from app.state (or initialize lazily)."""
+    return _get_or_init_services(request).intent_gate
+
+
+def get_retrieval_coordinator(request: Request) -> RetrievalCoordinator:
+    """Retrieve the cached RetrievalCoordinator from app.state (or initialize lazily)."""
+    return _get_or_init_services(request).retrieval_coordinator
+
+
+def get_answer_generator(request: Request) -> AnswerGenerator:
+    """Retrieve the cached AnswerGenerator from app.state."""
+    return _get_or_init_services(request).answer_generator
 
 
 def resolve_role_context(role: str) -> EmployeeAccessContext:
@@ -152,3 +194,33 @@ def evaluate_and_print_classification(
         probability_rows=rows,
     )
     return context, result, rows
+
+
+def print_retrieval_report(
+    *,
+    context: EmployeeAccessContext,
+    analyzed: AnalyzedQuery,
+    retrieval: RetrievalResult,
+) -> None:
+    """Print QueryAnalyzer breakdown and parallel retrieval summary to terminal."""
+    entities = {k: list(v) for k, v in analyzed.entity_ids.items() if v}
+    citations = [item.citation_tag for item in retrieval.items]
+    lines = [
+        "[QUERY ANALYZER]",
+        f"  Raw Question    : {analyzed.raw_question}",
+        f"  Entity IDs      : {entities or '(none)'}",
+        f"  Technical Tokens: {list(analyzed.technical_tokens) or '(none)'}",
+        f"  Name Candidates : {list(analyzed.name_candidates) or '(none)'}",
+        f"  SQL Intents     : {list(analyzed.sql_intents) or '(none)'} (wants_aggregation={analyzed.wants_aggregation})",
+        f"  Log Targets     : {list(analyzed.log_targets) or '(none)'}",
+        f"  Keywords        : {list(analyzed.keywords) or '(none)'}",
+        f"[PARALLEL RETRIEVAL] emp={context.emp_id} | total={retrieval.total_count} | "
+        f"vector={retrieval.branch_counts.get('vector', 0)}, "
+        f"sql={retrieval.branch_counts.get('sql', 0)}, "
+        f"logs={retrieval.branch_counts.get('logs', 0)}",
+        f"  Citations       : {citations or '(none)'}",
+    ]
+    if retrieval.errors:
+        lines.append(f"  Branch Errors   : {retrieval.errors}")
+    lines.append("=" * 78)
+    print("\n".join(lines), flush=True)

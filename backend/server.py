@@ -32,6 +32,7 @@ async def lifespan(app: FastAPI):
     services = create_app_services(local_files_only=True)
     services.model_manager.get_zero_shot_classifier()
     services.model_manager.get_embedding_model()
+    services.model_manager.get_cross_encoder()
     app.state.services = services
     yield
     services.model_manager.clear_cache()

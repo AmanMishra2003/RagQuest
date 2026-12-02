@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { Children, cloneElement, isValidElement, useEffect, useMemo, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   CheckIcon,
   CopyIcon,
@@ -9,6 +11,104 @@ import {
   ThumbUpIcon,
   UserFilledCircleIcon,
 } from './Icons';
+
+const CITATION_REGEX = /(\[(?:DOC|SQL|LOG|EMAIL|SLACK):[^\]]+\])/gi;
+const SINGLE_CITATION_REGEX = /^\[(DOC|SQL|LOG|EMAIL|SLACK):[^\]]+\]$/i;
+
+const EVIDENCE_GROUPS = [
+  { key: 'documents', label: 'Documents & Policies' },
+  { key: 'sql', label: 'SQLite Database' },
+  { key: 'logs', label: 'Operational Logs' },
+  { key: 'emails', label: 'Emails' },
+  { key: 'slack', label: 'Slack' },
+];
+
+function renderCitationNodes(children, onCitationClick) {
+  return Children.map(children, (child) => {
+    if (typeof child === 'string') {
+      const parts = child.split(CITATION_REGEX);
+      if (parts.length === 1) return child;
+      return parts.map((part, idx) => {
+        if (!part) return null;
+        if (SINGLE_CITATION_REGEX.test(part)) {
+          return (
+            <button
+              key={`${part}-${idx}`}
+              type="button"
+              className="inline-citation-btn"
+              onClick={() => onCitationClick(part)}
+              title={`Inspect ${part}`}
+            >
+              {part}
+            </button>
+          );
+        }
+        return part;
+      });
+    }
+
+    if (isValidElement(child) && child.props?.children !== undefined && child.type !== 'button') {
+      return cloneElement(child, {
+        children: renderCitationNodes(child.props.children, onCitationClick),
+      });
+    }
+    return child;
+  });
+}
+
+function buildMarkdownComponents(onCitationClick) {
+  return {
+    h1: ({ children }) => <h2 className="md-heading md-h1">{renderCitationNodes(children, onCitationClick)}</h2>,
+    h2: ({ children }) => <h3 className="md-heading md-h2">{renderCitationNodes(children, onCitationClick)}</h3>,
+    h3: ({ children }) => <h4 className="md-heading md-h3">{renderCitationNodes(children, onCitationClick)}</h4>,
+    h4: ({ children }) => <h5 className="md-heading md-h4">{renderCitationNodes(children, onCitationClick)}</h5>,
+    p: ({ children }) => <p className="md-para">{renderCitationNodes(children, onCitationClick)}</p>,
+    ul: ({ children }) => <ul className="md-list md-ul">{children}</ul>,
+    ol: ({ children }) => <ol className="md-list md-ol">{children}</ol>,
+    li: ({ children }) => <li className="md-list-item">{renderCitationNodes(children, onCitationClick)}</li>,
+    strong: ({ children }) => <strong className="md-strong">{renderCitationNodes(children, onCitationClick)}</strong>,
+    blockquote: ({ children }) => (
+      <blockquote className="md-blockquote">{renderCitationNodes(children, onCitationClick)}</blockquote>
+    ),
+    table: ({ children }) => (
+      <div className="markdown-table-scroll">
+        <table className="md-table">{children}</table>
+      </div>
+    ),
+    th: ({ children }) => <th className="md-th">{renderCitationNodes(children, onCitationClick)}</th>,
+    td: ({ children }) => <td className="md-td">{renderCitationNodes(children, onCitationClick)}</td>,
+    code: ({ className, children, ...props }) => {
+      const text = String(children ?? '').trim();
+      const isBlock = Boolean(className) || String(children ?? '').includes('\n');
+      if (!isBlock && SINGLE_CITATION_REGEX.test(text)) {
+        return (
+          <button
+            type="button"
+            className="inline-citation-btn"
+            onClick={() => onCitationClick(text)}
+            title={`Inspect ${text}`}
+          >
+            {text}
+          </button>
+        );
+      }
+      if (isBlock) {
+        return (
+          <pre className="md-code-block">
+            <code className={className} {...props}>
+              {children}
+            </code>
+          </pre>
+        );
+      }
+      return (
+        <code className="md-inline-code" {...props}>
+          {children}
+        </code>
+      );
+    },
+  };
+}
 
 function getZoneTag(prob, thresholds = {}) {
   const tLow = thresholds.t_low ?? 0.35;
@@ -43,6 +143,10 @@ export default function MessageList({
   const bottomRef = useRef(null);
   const [copiedId, setCopiedId] = useState(null);
   const [feedbackById, setFeedbackById] = useState({});
+  const markdownComponents = useMemo(
+    () => buildMarkdownComponents(onCitationClick),
+    [onCitationClick],
+  );
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -109,92 +213,16 @@ export default function MessageList({
 
             <div className="assistant-block">
               <div className="assistant-card-glass">
-                {msg.classification ? (
-                  <div className="classification-panel-glass">
-                    <div className="classification-header">
-                      <span
-                        className={`classification-decision-badge ${
-                          msg.classification.allow_retrieval ? 'is-allow' : 'is-deny'
-                        }`}
-                      >
-                        {msg.classification.decision}
-                      </span>
-                      <span className="classification-meta">
-                        {msg.classification.name || msg.classification.emp_id} (
-                        {msg.classification.emp_id}) · Scopes:{' '}
-                        {msg.classification.active_scopes?.length
-                          ? msg.classification.active_scopes.join(', ')
-                          : 'none'}
-                      </span>
-                    </div>
-
-                    {msg.classification.reason && (
-                      <p className="classification-reason">{msg.classification.reason}</p>
-                    )}
-
-                    {msg.classification.thresholds && (
-                      <div className="classification-thresholds">
-                        <span>T_low: {msg.classification.thresholds.t_low}</span>
-                        <span>T_maybe: {msg.classification.thresholds.t_maybe}</span>
-                        <span>T_high: {msg.classification.thresholds.t_high}</span>
-                        {msg.classification.thresholds.margin !== undefined && (
-                          <span>Margin: {msg.classification.thresholds.margin}</span>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="classification-prob-list">
-                      {(msg.classification.probabilities || []).map((row) => {
-                        const pct = Math.max(0, Math.min(100, row.probability * 100));
-                        const zone = getZoneTag(
-                          row.probability,
-                          msg.classification.thresholds,
-                        );
-                        const accessCls =
-                          row.tier === 'OFF_TOPIC'
-                            ? 'is-offtopic'
-                            : row.authorized
-                              ? 'is-allowed'
-                              : 'is-blocked';
-                        const accessText =
-                          row.tier === 'OFF_TOPIC'
-                            ? 'OFF-TOPIC'
-                            : row.authorized
-                              ? 'ALLOWED'
-                              : 'NO SCOPE';
-                        return (
-                          <div key={row.domain_id} className="classification-prob-row">
-                            <div className="classification-prob-label" title={row.label}>
-                              <span className="prob-domain-id">{row.domain_id}</span>
-                              <span className="prob-domain-desc">{row.label}</span>
-                            </div>
-                            <div className="classification-bar-track">
-                              <div
-                                className={`classification-bar-fill ${accessCls}`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                            <span className="classification-pct">
-                              {pct.toFixed(1)}%
-                            </span>
-                            <span className={`classification-tag ${zone.cls}`}>
-                              {zone.label}
-                            </span>
-                            <span className={`classification-tag ${accessCls}`}>
-                              {accessText}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                {msg.answer ? (
+                  <div className="assistant-answer-text structured-markdown-body">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={markdownComponents}
+                    >
+                      {msg.answer}
+                    </ReactMarkdown>
                   </div>
-                ) : msg.answer ? (
-                  <div className="assistant-answer-text">
-                    {msg.answer.split('\n\n').map((para, pIdx) => (
-                      <p key={pIdx}>{para}</p>
-                    ))}
-                  </div>
-                ) : (
+                ) : !msg.classification ? (
                   <div className="assistant-answer-text">
                     {msg.lead && <p>{msg.lead}</p>}
                     {msg.bullets?.length > 0 && (
@@ -210,27 +238,145 @@ export default function MessageList({
                       </div>
                     )}
                   </div>
+                ) : null}
+
+                {msg.groupedEvidence &&
+                EVIDENCE_GROUPS.some(
+                  (g) => (msg.groupedEvidence[g.key] || []).length > 0,
+                ) ? (
+                  <details className="grouped-evidence-details">
+                    <summary className="grouped-evidence-summary">
+                      <SourcesHeaderIcon size={15} />
+                      <span>Supporting Evidence ({citations.length})</span>
+                    </summary>
+                    <div className="grouped-evidence-body">
+                      {EVIDENCE_GROUPS.map((group) => {
+                        const items = msg.groupedEvidence[group.key] || [];
+                        if (items.length === 0) return null;
+                        return (
+                          <div key={group.key} className="evidence-group-block">
+                            <div className="evidence-group-title">
+                              {group.label} ({items.length})
+                            </div>
+                            <div className="citation-chip-list">
+                              {items.map((item) => (
+                                <button
+                                  key={item.citation || item.source_id}
+                                  type="button"
+                                  className="citation-chip-glass"
+                                  onClick={() => onCitationClick(item)}
+                                  title={item.title || item.citation}
+                                >
+                                  {item.citation}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </details>
+                ) : (
+                  citations.length > 0 && (
+                    <div className="inline-sources-box">
+                      <div className="inline-sources-label">
+                        <SourcesHeaderIcon size={15} />
+                        <span>Sources:</span>
+                      </div>
+                      <div className="citation-chip-list">
+                        {citations.map((cit) => (
+                          <button
+                            key={cit.citation || cit.source_id}
+                            type="button"
+                            className="citation-chip-glass"
+                            onClick={() => onCitationClick(cit)}
+                          >
+                            {cit.citation}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )
                 )}
 
-                {citations.length > 0 && (
-                  <div className="inline-sources-box">
-                    <div className="inline-sources-label">
-                      <SourcesHeaderIcon size={15} />
-                      <span>Sources:</span>
+                {msg.classification && (
+                  <details className="classification-details-glass">
+                    <summary className="classification-summary-bar">
+                      <span
+                        className={`classification-decision-badge ${
+                          msg.classification.allow_retrieval ? 'is-allow' : 'is-deny'
+                        }`}
+                      >
+                        {msg.classification.decision}
+                      </span>
+                      <span className="classification-meta">
+                        {msg.classification.name || msg.classification.emp_id} (
+                        {msg.classification.emp_id}) · Access check details
+                      </span>
+                    </summary>
+
+                    <div className="classification-panel-glass">
+                      {msg.classification.reason && (
+                        <p className="classification-reason">{msg.classification.reason}</p>
+                      )}
+
+                      {msg.classification.thresholds && (
+                        <div className="classification-thresholds">
+                          <span>T_low: {msg.classification.thresholds.t_low}</span>
+                          <span>T_maybe: {msg.classification.thresholds.t_maybe}</span>
+                          <span>T_high: {msg.classification.thresholds.t_high}</span>
+                          {msg.classification.thresholds.margin !== undefined && (
+                            <span>Margin: {msg.classification.thresholds.margin}</span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="classification-prob-list">
+                        {(msg.classification.probabilities || []).map((row) => {
+                          const pct = Math.max(0, Math.min(100, row.probability * 100));
+                          const zone = getZoneTag(
+                            row.probability,
+                            msg.classification.thresholds,
+                          );
+                          const accessCls =
+                            row.tier === 'OFF_TOPIC'
+                              ? 'is-offtopic'
+                              : row.authorized
+                                ? 'is-allowed'
+                                : 'is-blocked';
+                          const accessText =
+                            row.tier === 'OFF_TOPIC'
+                              ? 'OFF-TOPIC'
+                              : row.authorized
+                                ? 'ALLOWED'
+                                : 'NO SCOPE';
+                          return (
+                            <div key={row.domain_id} className="classification-prob-row">
+                              <div className="classification-prob-label" title={row.label}>
+                                <span className="prob-domain-id">{row.domain_id}</span>
+                                <span className="prob-domain-desc">{row.label}</span>
+                              </div>
+                              <div className="classification-bar-track">
+                                <div
+                                  className={`classification-bar-fill ${accessCls}`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <span className="classification-pct">
+                                {pct.toFixed(1)}%
+                              </span>
+                              <span className={`classification-tag ${zone.cls}`}>
+                                {zone.label}
+                              </span>
+                              <span className={`classification-tag ${accessCls}`}>
+                                {accessText}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="citation-chip-list">
-                      {citations.map((cit) => (
-                        <button
-                          key={cit.citation || cit.source_id}
-                          type="button"
-                          className="citation-chip-glass"
-                          onClick={() => onCitationClick(cit)}
-                        >
-                          {cit.citation}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  </details>
                 )}
               </div>
 

@@ -35,8 +35,68 @@ function normalizeSources(rawSources = []) {
           ? 'View Document'
           : 'View Details'),
     content: src.content || src.snippet || '',
+    page_number: src.page_number ?? null,
     isPreview: Boolean(src.isPreview),
   }));
+}
+
+function parseCitationTarget(sourceOrCitation) {
+  if (typeof sourceOrCitation === 'string') {
+    const raw = sourceOrCitation.trim();
+    const match = raw.match(/^\[(DOC|SQL|LOG|EMAIL|SLACK):\s*(.+?)\]$/i);
+    if (!match) {
+      return { source_id: raw, citation: raw, type: 'document', title: raw };
+    }
+    const kind = match[1].toUpperCase();
+    let target = match[2]
+      .trim()
+      .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, '-');
+    // Strip trailing decorative notes inside brackets like "(Section 4.2)" unless it's a page range "(#p1-p3)"
+    target = target.replace(/\s*\((?!\s*#?p\d+)[^)]*\)\s*$/i, '').trim();
+    let pageNumber = null;
+    if (kind === 'DOC') {
+      const pageMatch = target.match(/#p(\d+)/i);
+      if (pageMatch) {
+        pageNumber = Number(pageMatch[1]);
+      }
+      target = target
+        .replace(/\s*\(#p\d+.*$/i, '')
+        .replace(/#.*$/, '')
+        .replace(/,\s*pp?\.?\s*\d+.*$/i, '')
+        .trim();
+    } else if (kind === 'LOG') {
+      target = target
+        .replace(/^(.*:\d+)\s*(?:[-,]|\.\.)\s*.*$/, '$1')
+        .trim();
+    } else if (kind === 'EMAIL') {
+      const emMatch = target.match(/^(EM-\d+)/i);
+      if (emMatch) target = emMatch[1].toUpperCase();
+    } else if (kind === 'SLACK') {
+      const slMatch = target.match(/^(SL-\d+)/i);
+      if (slMatch) target = slMatch[1].toUpperCase();
+    }
+    const typeMap = {
+      DOC: 'document',
+      SQL: 'sql',
+      LOG: 'log',
+      EMAIL: 'email',
+      SLACK: 'slack',
+    };
+    return {
+      source_id: target,
+      citation: raw,
+      type: typeMap[kind] || 'document',
+      title: target,
+      page_number: pageNumber,
+      isPreview: false,
+    };
+  }
+
+  const citation = sourceOrCitation?.citation || '';
+  if (!sourceOrCitation?.source_id && citation) {
+    return { ...sourceOrCitation, ...parseCitationTarget(citation) };
+  }
+  return sourceOrCitation;
 }
 
 export function App() {
@@ -167,6 +227,8 @@ export function App() {
         answer: data.answer || 'No authorized answer returned.',
         citations,
         sources: normalizedSources,
+        groupedEvidence: data.grouped_evidence || null,
+        security: data.security || null,
         classification: data.classification || null,
       };
 
@@ -210,14 +272,22 @@ export function App() {
   }
 
   async function handleOpenSource(sourceOrCitation) {
+    const parsedTarget = parseCitationTarget(sourceOrCitation);
     const matched =
       sources.find(
         (s) =>
-          s.source_id === sourceOrCitation.source_id ||
-          s.citation === sourceOrCitation.citation,
-      ) || sourceOrCitation;
+          (parsedTarget?.citation && s.citation === parsedTarget.citation) ||
+          (parsedTarget?.source_id && s.source_id === parsedTarget.source_id),
+      ) || parsedTarget;
 
-    setActiveSource(matched);
+    if (!matched?.source_id) {
+      return;
+    }
+
+    setActiveSource({
+      ...matched,
+      page_number: parsedTarget?.page_number ?? matched.page_number ?? null,
+    });
     setSourceError(null);
 
     if (matched.isPreview) {
@@ -229,11 +299,12 @@ export function App() {
       const detail = await fetchSourceDetail({
         sourceId: matched.source_id,
         role: selectedRole.role,
+        citation: matched.citation || parsedTarget?.citation,
       });
       setActiveSource((prev) => ({
         ...prev,
         ...detail,
-        content: detail.content || detail.text || prev?.content,
+        content: detail.content ?? detail.text ?? prev?.content ?? '',
       }));
     } catch (err) {
       setSourceError(err.message);

@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
 from threading import Lock
 from typing import Any
 
-from sentence_transformers import SentenceTransformer
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
+import torch
+from sentence_transformers import CrossEncoder, SentenceTransformer
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, pipeline
 
 from app.config import settings
@@ -21,16 +26,23 @@ class ModelManager:
         self,
         default_embedding_model: str = settings.embedding_model_name,
         default_intent_model: str = settings.intent_model_name,
+        default_reranker_model: str = settings.reranker_model_name,
         device: str | None = None,
         local_files_only: bool = True,
     ) -> None:
         self.default_embedding_model = default_embedding_model
         self.default_intent_model = default_intent_model
-        self.device = device
+        self.default_reranker_model = default_reranker_model
+        self.device = device or "cpu"
         self.local_files_only = local_files_only
         self._embedding_models: dict[str, SentenceTransformer] = {}
         self._zero_shot_pipelines: dict[str, Any] = {}
+        self._cross_encoders: dict[str, CrossEncoder] = {}
         self._lock = Lock()
+        self._inference_lock = Lock()
+        # Prevent PyTorch OpenMP/Accelerate thread-pool contention inside FastAPI/ThreadPoolExecutor on macOS
+        if self.device == "cpu":
+            torch.set_num_threads(1)
 
     def get_embedding_model(
         self,
@@ -127,13 +139,67 @@ class ModelManager:
                 "zero-shot-classification",
                 model=model,
                 tokenizer=tokenizer,
-                device=self.device if self.device is not None else -1,
+                device=-1 if self.device == "cpu" else self.device,
             )
             self._zero_shot_pipelines[resolved_name] = clf
             return clf
+
+    def get_cross_encoder(
+        self,
+        model_name: str | None = None,
+        *,
+        local_files_only: bool | None = None,
+    ) -> CrossEncoder:
+        """Return a cached CrossEncoder reranker instance for the requested model."""
+        resolved_name = model_name or self.default_reranker_model
+        offline = self.local_files_only if local_files_only is None else local_files_only
+
+        with self._lock:
+            if resolved_name in self._cross_encoders:
+                return self._cross_encoders[resolved_name]
+
+            logger.info("Loading cross-encoder reranker: %s (local_files_only=%s)", resolved_name, offline)
+            ce_kwargs = {"model_kwargs": {"dtype": torch.float64}} if self.device == "cpu" else {}
+            try:
+                reranker = CrossEncoder(
+                    resolved_name,
+                    device=self.device,
+                    local_files_only=offline,
+                    **ce_kwargs,
+                )
+            except Exception:
+                if not offline:
+                    raise
+                logger.warning(
+                    "Local cache miss for %s; retrying with local_files_only=False",
+                    resolved_name,
+                )
+                reranker = CrossEncoder(
+                    resolved_name,
+                    device=self.device,
+                    local_files_only=False,
+                    **ce_kwargs,
+                )
+
+            self._cross_encoders[resolved_name] = reranker
+            return reranker
+
+    def predict_rerank_scores(
+        self,
+        pairs: list[tuple[str, str]],
+        model_name: str | None = None,
+    ) -> list[float]:
+        """Thread-safely score (query, document) pairs with the cached CrossEncoder."""
+        if not pairs:
+            return []
+        reranker = self.get_cross_encoder(model_name)
+        with self._inference_lock:
+            scores = reranker.predict(pairs, show_progress_bar=False)
+        return [float(score) for score in scores]
 
     def clear_cache(self) -> None:
         """Release cached model instances from memory."""
         with self._lock:
             self._embedding_models.clear()
             self._zero_shot_pipelines.clear()
+            self._cross_encoders.clear()

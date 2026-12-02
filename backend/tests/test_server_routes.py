@@ -62,7 +62,10 @@ def test_classify_route_returns_probabilities_and_prints_report(
     assert "finance_payouts" in captured
 
 
-def test_chat_route_connects_frontend_contract(client: TestClient) -> None:
+def test_chat_route_connects_frontend_contract(
+    client: TestClient,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     resp = client.post(
         "/api/chat",
         json={
@@ -72,13 +75,35 @@ def test_chat_route_connects_frontend_contract(client: TestClient) -> None:
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert "ALLOW" in body["answer"]
-    assert body["sources"] == []
+    assert "**Answer**" in body["answer"]
+    assert "**Supporting Evidence**" in body["answer"]
+    assert len(body["sources"]) > 0
+    assert all(src["isPreview"] is False for src in body["sources"])
+    assert "grouped_evidence" in body
+    assert body["retrieval"]["executed"] is True
+    assert body["retrieval"]["total_count"] == len(body["sources"])
     assert body["classification"]["decision"] == "ALLOW"
     assert body["classification"]["emp_id"] == "EMP-040"
     assert body["classification"]["thresholds"]["t_high"] == 0.7
     assert len(body["classification"]["probabilities"]) == 11
-    assert "Classification Probabilities:" in body["answer"]
+
+    captured = capsys.readouterr().out
+    assert "[QUERY ANALYZER]" in captured
+    assert "[PARALLEL RETRIEVAL]" in captured
+
+    # Unauthorized role on restricted topic returns 0 sources
+    denied_resp = client.post(
+        "/api/chat",
+        json={
+            "role": "Backend Engineer",
+            "question": "Show me Q3 financial summary revenue and creator payout amounts.",
+        },
+    )
+    assert denied_resp.status_code == 200
+    denied_body = denied_resp.json()
+    assert denied_body["classification"]["decision"] == "DENY_UNAUTHORIZED"
+    assert denied_body["sources"] == []
+    assert denied_body["retrieval"]["executed"] is False
 
 
 def test_unknown_role_rejected_with_400(client: TestClient) -> None:

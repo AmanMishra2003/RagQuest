@@ -32,10 +32,13 @@ export async function sendChatMessage({ role, question, signal }) {
   return payload;
 }
 
-export async function fetchSourceDetail({ sourceId, role }) {
+export async function fetchSourceDetail({ sourceId, role, citation }) {
   const url = new URL(`${API_BASE_URL}/api/sources/${encodeURIComponent(sourceId)}`);
   if (role) {
     url.searchParams.set('role', role);
+  }
+  if (citation) {
+    url.searchParams.set('citation', citation);
   }
   const response = await fetch(url.toString());
   const payload = await response.json().catch(() => ({}));
@@ -43,4 +46,12 @@ export async function fetchSourceDetail({ sourceId, role }) {
     throw new Error(payload.detail || payload.error || `Unable to access source (${response.status})`);
   }
   return payload;
+}
+
+export function getSourcePdfUrl({ sourceId, role }) {
+  const url = new URL(`${API_BASE_URL}/api/sources/${encodeURIComponent(sourceId)}/file`);
+  if (role) {
+    url.searchParams.set('role', role);
+  }
+  return url.toString();
 }
