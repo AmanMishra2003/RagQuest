@@ -16,3 +16,6 @@ storage/
 # Local notes & conversation/challenge logs (keep locally, do not track)
 challenges/
 conversation/
+architecture.md
+architecture_context.md
+notes.txt
