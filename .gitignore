@@ -12,3 +12,7 @@ backend/.venv/
 # Environment & generated vector storage
 .env
 storage/
+
+# Local notes & conversation/challenge logs (keep locally, do not track)
+challenges/
+conversation/
